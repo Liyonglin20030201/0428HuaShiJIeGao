@@ -4,11 +4,17 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.artist.platform.dto.PortfolioDTO;
 import com.artist.platform.entity.ArtistProfile;
+import com.artist.platform.entity.CustomerFavoriteArtist;
+import com.artist.platform.entity.Notification;
 import com.artist.platform.entity.Portfolio;
 import com.artist.platform.entity.User;
 import com.artist.platform.mapper.ArtistProfileMapper;
+import com.artist.platform.mapper.CustomerFavoriteArtistMapper;
+import com.artist.platform.mapper.NotificationMapper;
 import com.artist.platform.mapper.PortfolioMapper;
 import com.artist.platform.mapper.UserMapper;
+import com.artist.platform.mq.MessageProducer;
+import com.artist.platform.mq.OrderMessage;
 import com.artist.platform.service.PortfolioService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -34,6 +40,15 @@ public class PortfolioServiceImpl implements PortfolioService {
     
     @Autowired
     private ArtistProfileMapper artistProfileMapper;
+    
+    @Autowired
+    private CustomerFavoriteArtistMapper customerFavoriteArtistMapper;
+    
+    @Autowired
+    private NotificationMapper notificationMapper;
+    
+    @Autowired
+    private MessageProducer messageProducer;
     
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -66,6 +81,10 @@ public class PortfolioServiceImpl implements PortfolioService {
             artistProfileMapper.updateById(profile);
         }
         
+        if (portfolio.getIsPublic() == 1) {
+            sendNewPortfolioNotification(artistId, portfolio);
+        }
+        
         return portfolio;
     }
     
@@ -79,6 +98,8 @@ public class PortfolioServiceImpl implements PortfolioService {
         if (!portfolio.getArtistId().equals(artistId)) {
             throw new IllegalArgumentException("无权修改此作品");
         }
+        
+        String oldPriceRange = portfolio.getPriceRange();
         
         if (portfolioDTO.getTitle() != null) {
             portfolio.setTitle(portfolioDTO.getTitle());
@@ -103,6 +124,12 @@ public class PortfolioServiceImpl implements PortfolioService {
         }
         
         portfolioMapper.updateById(portfolio);
+        
+        if (portfolio.getIsPublic() == 1 && portfolioDTO.getPriceRange() != null 
+                && !portfolioDTO.getPriceRange().equals(oldPriceRange)) {
+            sendPriceChangeNotification(artistId, portfolio, oldPriceRange, portfolioDTO.getPriceRange());
+        }
+        
         return portfolio;
     }
     
@@ -222,5 +249,86 @@ public class PortfolioServiceImpl implements PortfolioService {
         }
         
         return dto;
+    }
+    
+    private void sendNewPortfolioNotification(Long artistId, Portfolio portfolio) {
+        User artist = userMapper.selectById(artistId);
+        String artistName = artist != null ? 
+                (artist.getNickname() != null ? artist.getNickname() : artist.getUsername()) : "画师";
+        
+        List<CustomerFavoriteArtist> favorites = customerFavoriteArtistMapper.selectList(
+                new LambdaQueryWrapper<CustomerFavoriteArtist>()
+                        .eq(CustomerFavoriteArtist::getArtistId, artistId)
+                        .eq(CustomerFavoriteArtist::getDeleted, 0)
+        );
+        
+        for (CustomerFavoriteArtist favorite : favorites) {
+            Long customerId = favorite.getCustomerId();
+            
+            Notification notification = new Notification();
+            notification.setUserId(customerId);
+            notification.setTitle("关注的画师发布新作品");
+            notification.setContent("您关注的画师【" + artistName + "】发布了新作品【" + portfolio.getTitle() + "】，快来看看吧！");
+            notification.setType("PORTFOLIO_NEW");
+            notification.setRelatedId(portfolio.getId());
+            notification.setIsRead(0);
+            notificationMapper.insert(notification);
+            
+            OrderMessage message = OrderMessage.builder()
+                    .orderId(portfolio.getId())
+                    .orderNo("PORTFOLIO_" + portfolio.getId())
+                    .oldStatus(0)
+                    .newStatus(0)
+                    .customerId(customerId)
+                    .artistId(artistId)
+                    .title("新作品通知")
+                    .messageType("PORTFOLIO_NEW")
+                    .build();
+            
+            messageProducer.sendNotificationMessage(message);
+            
+            log.info("已向客户{}发送新作品通知", customerId);
+        }
+    }
+    
+    private void sendPriceChangeNotification(Long artistId, Portfolio portfolio, String oldPriceRange, String newPriceRange) {
+        User artist = userMapper.selectById(artistId);
+        String artistName = artist != null ? 
+                (artist.getNickname() != null ? artist.getNickname() : artist.getUsername()) : "画师";
+        
+        List<CustomerFavoriteArtist> favorites = customerFavoriteArtistMapper.selectList(
+                new LambdaQueryWrapper<CustomerFavoriteArtist>()
+                        .eq(CustomerFavoriteArtist::getArtistId, artistId)
+                        .eq(CustomerFavoriteArtist::getDeleted, 0)
+        );
+        
+        for (CustomerFavoriteArtist favorite : favorites) {
+            Long customerId = favorite.getCustomerId();
+            
+            Notification notification = new Notification();
+            notification.setUserId(customerId);
+            notification.setTitle("关注的画师作品价格调整");
+            notification.setContent("您关注的画师【" + artistName + "】的作品【" + portfolio.getTitle() + 
+                    "】价格范围已调整：" + (oldPriceRange != null ? oldPriceRange : "无") + " → " + newPriceRange);
+            notification.setType("PORTFOLIO_PRICE_CHANGE");
+            notification.setRelatedId(portfolio.getId());
+            notification.setIsRead(0);
+            notificationMapper.insert(notification);
+            
+            OrderMessage message = OrderMessage.builder()
+                    .orderId(portfolio.getId())
+                    .orderNo("PORTFOLIO_" + portfolio.getId())
+                    .oldStatus(0)
+                    .newStatus(0)
+                    .customerId(customerId)
+                    .artistId(artistId)
+                    .title("作品价格调整通知")
+                    .messageType("PORTFOLIO_PRICE_CHANGE")
+                    .build();
+            
+            messageProducer.sendNotificationMessage(message);
+            
+            log.info("已向客户{}发送作品价格调整通知", customerId);
+        }
     }
 }
