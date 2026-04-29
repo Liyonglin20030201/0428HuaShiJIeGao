@@ -63,3 +63,15 @@ alipay:
   gateway-url: https://openapi.alipaydev.com/gateway.do
   notify-url: http://localhost:8080/api/payment/notify
   return-url: http://localhost:8080/api/payment/return
+
+blockchain:
+  enabled: true
+  api-url: https://api.example.com/blockchain/store
+  api-key: your-blockchain-api-key
+  chain-type: ETH
+  timeout: 30000
+
+timestamp:
+  enabled: true
+  api-url: https://api.example.com/timestamp/store
+  api-key: your-timestamp-api-key

@@ -15,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
 import java.awt.*;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -241,8 +242,10 @@ public class WatermarkServiceImpl implements WatermarkService {
     }
     
     private byte[] processImage(byte[] imageData, Long customerId, WatermarkConfig config) {
+        byte[] resizedImage = resizeImage(imageData, config.getPreviewResolutionScale());
+        
         return addDynamicWatermark(
-                imageData,
+                resizedImage,
                 customerId,
                 config.getArtistId(),
                 config.getWatermarkText(),
@@ -250,6 +253,48 @@ public class WatermarkServiceImpl implements WatermarkService {
                 config.getWatermarkOpacity(),
                 config.getWatermarkColor()
         );
+    }
+    
+    private byte[] resizeImage(byte[] imageData, BigDecimal scale) {
+        if (scale == null || scale.compareTo(BigDecimal.ONE) >= 0) {
+            return imageData;
+        }
+        
+        try {
+            BufferedImage originalImage = ImageIO.read(new ByteArrayInputStream(imageData));
+            if (originalImage == null) {
+                log.warn("无法读取图片，使用原始数据");
+                return imageData;
+            }
+            
+            int originalWidth = originalImage.getWidth();
+            int originalHeight = originalImage.getHeight();
+            
+            float scaleFloat = scale.floatValue();
+            int newWidth = Math.max((int) (originalWidth * scaleFloat), 100);
+            int newHeight = Math.max((int) (originalHeight * scaleFloat), 100);
+            
+            log.info("缩放图片：原始尺寸 {}x{}，缩放比例 {}，新尺寸 {}x{}", 
+                    originalWidth, originalHeight, scale, newWidth, newHeight);
+            
+            BufferedImage resizedImage = new BufferedImage(newWidth, newHeight, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g2d = resizedImage.createGraphics();
+            
+            g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2d.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            
+            g2d.drawImage(originalImage, 0, 0, newWidth, newHeight, null);
+            g2d.dispose();
+            
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            ImageIO.write(resizedImage, "png", baos);
+            
+            return baos.toByteArray();
+        } catch (Exception e) {
+            log.error("缩放图片失败，使用原始数据：{}", e.getMessage());
+            return imageData;
+        }
     }
     
     private byte[] processNonImage(byte[] fileData, Long customerId, WatermarkConfig config) {

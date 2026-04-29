@@ -63,6 +63,7 @@ com\artist\platform\config\RabbitMQConfig.class
 com\artist\platform\mapper\PreviewShareMapper.class
 com\artist\platform\mapper\QuoteMapper.class
 com\artist\platform\mapper\ReviewMapper.class
+com\artist\platform\config\RestTemplateConfig.class
 com\artist\platform\service\impl\FavoriteServiceImpl.class
 com\artist\platform\dto\WithdrawDTO.class
 com\artist\platform\service\impl\BlockchainServiceImpl.class

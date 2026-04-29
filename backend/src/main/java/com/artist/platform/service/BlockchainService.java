@@ -11,4 +11,8 @@ public interface BlockchainService {
     boolean verifyProof(String proofHash, SubmissionVersion submission);
     
     String generateProofHash(SubmissionVersion submission);
+    
+    String callBlockchainApi(String proofHash, String metadata);
+    
+    String callTimestampApi(String proofHash, String metadata);
 }

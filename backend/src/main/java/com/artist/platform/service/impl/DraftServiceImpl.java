@@ -3,16 +3,20 @@ package com.artist.platform.service.impl;
 import cn.hutool.core.util.IdUtil;
 import com.artist.platform.entity.Draft;
 import com.artist.platform.entity.DraftAnnotation;
+import com.artist.platform.entity.Notification;
 import com.artist.platform.entity.Orders;
 import com.artist.platform.entity.PreviewShare;
 import com.artist.platform.entity.SubmissionVersion;
 import com.artist.platform.entity.User;
 import com.artist.platform.mapper.DraftAnnotationMapper;
 import com.artist.platform.mapper.DraftMapper;
+import com.artist.platform.mapper.NotificationMapper;
 import com.artist.platform.mapper.OrdersMapper;
 import com.artist.platform.mapper.PreviewShareMapper;
 import com.artist.platform.mapper.SubmissionVersionMapper;
 import com.artist.platform.mapper.UserMapper;
+import com.artist.platform.mq.MessageProducer;
+import com.artist.platform.mq.OrderMessage;
 import com.artist.platform.service.DraftService;
 import com.artist.platform.service.FileService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -50,6 +54,12 @@ public class DraftServiceImpl implements DraftService {
     
     @Autowired
     private UserMapper userMapper;
+    
+    @Autowired
+    private NotificationMapper notificationMapper;
+    
+    @Autowired
+    private MessageProducer messageProducer;
     
     @Autowired
     private FileService fileService;
@@ -278,6 +288,15 @@ public class DraftServiceImpl implements DraftService {
         if (share == null) {
             throw new IllegalArgumentException("分享链接不存在");
         }
+        
+        if (share.getIsActive() == null || share.getIsActive() == 0) {
+            throw new IllegalArgumentException("分享链接已失效");
+        }
+        
+        if (share.getExpireTime() != null && share.getExpireTime().isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("分享链接已过期");
+        }
+        
         if (!share.getCustomerId().equals(customerId)) {
             throw new IllegalArgumentException("无权添加标注");
         }
@@ -296,7 +315,50 @@ public class DraftServiceImpl implements DraftService {
         draftAnnotationMapper.insert(annotation);
         log.info("添加标注：分享ID={}, 客户ID={}", shareId, customerId);
         
+        sendAnnotationNotification(share, annotation, customerId);
+        
         return annotation;
+    }
+    
+    private void sendAnnotationNotification(PreviewShare share, DraftAnnotation annotation, Long customerId) {
+        User customer = userMapper.selectById(customerId);
+        String customerName = customer != null ? 
+                (customer.getNickname() != null ? customer.getNickname() : customer.getUsername()) : "客户";
+        
+        Draft draft = draftMapper.selectById(share.getDraftId());
+        String draftTitle = draft != null ? draft.getTitle() : "草稿";
+        
+        Notification notification = new Notification();
+        notification.setUserId(share.getArtistId());
+        notification.setTitle("客户对预览稿件添加了新标注");
+        notification.setContent("您分享的草稿【" + draftTitle + "】收到客户【" + customerName + 
+                "】的新标注：" + (annotation.getAnnotationText().length() > 50 
+                ? annotation.getAnnotationText().substring(0, 50) + "..." 
+                : annotation.getAnnotationText()));
+        notification.setType("DRAFT_ANNOTATION");
+        notification.setRelatedId(annotation.getId());
+        notification.setIsRead(0);
+        
+        notificationMapper.insert(notification);
+        
+        Orders order = ordersMapper.selectById(share.getOrderId());
+        Long orderCustomerId = order != null ? order.getCustomerId() : customerId;
+        Long orderArtistId = order != null ? order.getArtistId() : share.getArtistId();
+        
+        OrderMessage message = OrderMessage.builder()
+                .orderId(share.getOrderId())
+                .orderNo("ANNOTATION_" + annotation.getId())
+                .oldStatus(0)
+                .newStatus(0)
+                .customerId(orderCustomerId)
+                .artistId(orderArtistId)
+                .title("新标注通知")
+                .messageType("DRAFT_ANNOTATION")
+                .build();
+        
+        messageProducer.sendNotificationMessage(message);
+        
+        log.info("已向画师{}发送新标注通知", share.getArtistId());
     }
     
     @Override
